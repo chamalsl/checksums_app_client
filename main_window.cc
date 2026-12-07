@@ -193,6 +193,11 @@ std::unique_ptr<Result> verifyFile(Glib::Dispatcher* p_dispatcher, std::string f
     HANDLE_ERROR;
   }
   std::ifstream file_stream(file_path, std::ios_base::binary);
+  if (!file_stream.is_open()) { 
+    result->m_resultType = Result::RESULT_TYPE::WRONG;
+    result->m_message = "Could not open file!";
+    HANDLE_ERROR;
+  }
 
   EVP_MD_CTX *evp_ctx_256 = EVP_MD_CTX_new();
   EVP_MD_CTX *evp_ctx_512 = EVP_MD_CTX_new();
@@ -216,7 +221,7 @@ std::unique_ptr<Result> verifyFile(Glib::Dispatcher* p_dispatcher, std::string f
     HANDLE_ERROR;
   }
   
-  while (!file_stream.eof()) {
+  while (file_stream) {
     file_stream.read(data, read_size);
     if (file_stream.gcount()){
       if (EVP_DigestUpdate(evp_ctx_256, data, file_stream.gcount()) != 1  
@@ -232,6 +237,18 @@ std::unique_ptr<Result> verifyFile(Glib::Dispatcher* p_dispatcher, std::string f
     }
   }
 
+  if (file_stream.bad() || !file_stream.eof()) { 
+    result->m_resultType = Result::RESULT_TYPE::WRONG;
+    result->m_message = "File Read error!"; 
+    HANDLE_ERROR;
+  }
+
+  if (read_count != file_size) {
+    result->m_resultType = Result::RESULT_TYPE::WRONG;
+    result->m_message = "File size changed. Cannot continue!"; 
+    HANDLE_ERROR;
+  }
+
   file_stream.close();
 
   size_t digest_size = EVP_MD_size(EVP_sha256());
@@ -241,7 +258,11 @@ std::unique_ptr<Result> verifyFile(Glib::Dispatcher* p_dispatcher, std::string f
     result->m_message = "Could not allocate memory.!";
     HANDLE_ERROR;
   }
-  EVP_DigestFinal_ex(evp_ctx_256, sha_256_hash, NULL);
+  if (EVP_DigestFinal_ex(evp_ctx_256, sha_256_hash, NULL) != 1){
+    result->m_resultType = Result::RESULT_TYPE::WRONG;
+    result->m_message = "Could not calculate SHA 256.!";
+    HANDLE_ERROR;
+  }
   std::string local_sha256 = Utils::toHex(sha_256_hash, digest_size);
 
   digest_size = EVP_MD_size(EVP_sha512());
@@ -251,7 +272,12 @@ std::unique_ptr<Result> verifyFile(Glib::Dispatcher* p_dispatcher, std::string f
     result->m_message = "Could not allocate memory.!";
     HANDLE_ERROR;
   }
-  EVP_DigestFinal_ex(evp_ctx_512, sha_512_hash, NULL);
+  
+  if (EVP_DigestFinal_ex(evp_ctx_512, sha_512_hash, NULL) != 1){
+    result->m_resultType = Result::RESULT_TYPE::WRONG;
+    result->m_message = "Could not calculate SHA 512.!";
+    HANDLE_ERROR;
+  }
   std::string local_sha512 = Utils::toHex(sha_512_hash, digest_size);
   
   OPENSSL_free(sha_256_hash);
