@@ -2,7 +2,7 @@ name: checksums-app
 base: core24
 adopt-info: version-provider
 title: Checksums App
-contact: support@rammini.com
+contact: support@checksums.app
 license: MIT
 issues: https://github.com/chamalsl/checksums_app_client/issues
 source-code: https://github.com/chamalsl/checksums_app_client
