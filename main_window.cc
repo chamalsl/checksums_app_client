@@ -13,6 +13,7 @@
 #include <openssl/evp.h>
 #include <giomm/resource.h>
 #include <libsoup/soup.h>
+#include <nlohmann/json.hpp>
 
 MainWindow::MainWindow(std::unique_ptr<ChecksumsApp::Config> config)
 :m_mainContainer(Gtk::Orientation::ORIENTATION_VERTICAL, 5),
@@ -65,6 +66,7 @@ MainWindow::MainWindow(std::unique_ptr<ChecksumsApp::Config> config)
   list_authors.push_back("openssl");
   list_authors.push_back("libcurl");
   list_authors.push_back("libsecret");
+  list_authors.push_back("nlohmann/json");
   m_aboutDialog.set_authors(list_authors);
 
   m_mainContainer.set_homogeneous(false);
@@ -313,12 +315,24 @@ std::unique_ptr<Result> verifyFile(Glib::Dispatcher* p_dispatcher, std::string f
     COMPLETED;
   }
 
-  JsonParser json_parser;
-  std::unique_ptr<JsonObject> json_obj = json_parser.parseJson(result->m_message);
+  nlohmann::json checksums_json;
+  bool json_valid = false;
+  try {
+    checksums_json = nlohmann::json::parse(result->m_message);
+    json_valid = true;
+  } catch (const nlohmann::json::parse_error& e) {
+    json_valid = false;
+  }
 
-  if (json_obj->type == JsonType::OBJECT && json_obj->arrayItems.size() > 1){
+  if (!json_valid) {
+    result->m_resultType = Result::RESULT_TYPE::WRONG;
+    result->m_message = "Invalid JSON response received.!";
+    HANDLE_ERROR;
+  }
+
+  if (!checksums_json.empty()){
     Result::RESULT_TYPE result_type;
-    result->m_message = Api::getResultToDisplay(json_obj.get(), local_sha256, local_sha512, result_type);
+    result->m_message = Api::getResultToDisplay(checksums_json , local_sha256, local_sha512, result_type);
     result->m_resultType = result_type;
     COMPLETED;
   }
@@ -342,10 +356,28 @@ std::unique_ptr<Result> verifyFile(Glib::Dispatcher* p_dispatcher, std::string f
     COMPLETED;
   }
 
-  json_obj = json_parser.parseJson(result->m_message);
+  nlohmann::json filename_json;
+  json_valid = false;
+  try {
+    filename_json = nlohmann::json::parse(result->m_message);
+    if (filename_json.is_array()) {
+      json_valid = true;
+    }else {
+      json_valid = false;
+    }
+    
+  } catch (const nlohmann::json::parse_error& e) {
+    json_valid = false;
+  }
+
+  if (!json_valid) {
+    result->m_resultType = Result::RESULT_TYPE::WRONG;
+    result->m_message = "Invalid JSON response received.!";
+    HANDLE_ERROR;
+  }
 
   std::string result_message;
-  if (json_obj->arrayItems.size() == 0){
+  if (filename_json.size() == 0){
     result_message.append("Unable to verify your file, because our database does not have any files with same checksum or file name.\n"
                           "This does not mean your file is corrupt.\n\n");
     result_message.append(local_checksums_result);
@@ -353,7 +385,7 @@ std::unique_ptr<Result> verifyFile(Glib::Dispatcher* p_dispatcher, std::string f
     result->m_message = result_message;
     COMPLETED;
   }
-  else if (json_obj->arrayItems.size() > 1){
+  else if (filename_json.size() > 1){
     result_message.append("Our database has multiple files with same name.");
     result_message.append("\nBut none of them have same sha 256 or sha512!\n\n");
     result_message.append(local_checksums_result);
@@ -363,8 +395,7 @@ std::unique_ptr<Result> verifyFile(Glib::Dispatcher* p_dispatcher, std::string f
   }
   else { //json_obj->arrayItems.size() == 1
     Result::RESULT_TYPE result_type;
-    JsonObject* file_json = json_obj->arrayItems.at(0).get();
-    result->m_message = Api::getResultToDisplay(file_json, local_sha256, local_sha512, result_type);
+    result->m_message = Api::getResultToDisplay(filename_json.at(0), local_sha256, local_sha512, result_type);
     result->m_resultType = Result::RESULT_TYPE::WRONG;
     COMPLETED;
   }
@@ -585,19 +616,45 @@ void MainWindow::handlePkceChallengeResponse(GObject* source, GAsyncResult* res,
       gsize data_size;
       char* response_data = (char*)g_bytes_get_data(bytes, &data_size);
       std::string response_data_str(response_data, data_size);
-      JsonParser json_parser;
-      std::unique_ptr<JsonObject> json_obj = json_parser.parseJson(response_data_str);
-      JsonObject* device_code_json = JsonParser::findByPropertyName(json_obj.get(), "device_id");
-      JsonObject* user_code_json = JsonParser::findByPropertyName(json_obj.get(), "user_code");
 
-      if (device_code_json == NULL || user_code_json == NULL){
-         Utils::showError("Could not login due to system or network error!");
-         main_window->m_loginBtn.set_sensitive(true);
-         return;
+      bool pkce_failed = false;
+      nlohmann::json pkce_response_json;
+      int status = -1;
+      std::string message = "";
+
+      try {
+        pkce_response_json = nlohmann::json::parse(response_data_str);
+        if (!pkce_response_json.contains("device_id") || !pkce_response_json["device_id"].is_string()) {
+            pkce_failed = true;
+        }
+        else if (!pkce_response_json.contains("user_code") || !pkce_response_json["user_code"].is_string()) {
+            pkce_failed = true;
+        }
+
+        if (pkce_response_json.contains("status") && pkce_response_json["status"].is_number_integer()) {
+          status = pkce_response_json["status"].get<int>();
+        } else {
+          pkce_failed = true;
+        }
+
+      } catch (const nlohmann::json::parse_error& e) {
+        pkce_failed = true;
+        std::cout << "MainWindow::handlePkceChallengeResponse: Json parse failed\n";
+      }
+      
+
+      if (pkce_failed || status == -1){
+        if (pkce_response_json.contains("message") && pkce_response_json["message"].is_string()) {
+          Utils::showError(pkce_response_json["message"].get<std::string>());
+        } else {
+          Utils::showError("Could not login due to system or network error!");
+        }   
+        main_window->m_loginBtn.set_sensitive(true);
+        return;
       }  
 
-      main_window->m_pkceData.device_code  = device_code_json->stringValue;
-      main_window->m_pkceData.user_code = user_code_json->stringValue;
+      main_window->m_pkceData.device_code  = pkce_response_json["device_id"].get<std::string>();
+      main_window->m_pkceData.user_code = pkce_response_json["user_code"].get<std::string>();
       std::string url_request_authorization = ChecksumsApp::URL_PKCE_REQUEST_DEVICE_AUTHORIZATION;
       url_request_authorization.append(main_window->m_pkceData.device_code);
       gtk_show_uri_on_window((GtkWindow*)main_window, url_request_authorization.c_str(),GDK_CURRENT_TIME, NULL);
@@ -638,19 +695,41 @@ void MainWindow::handleRequestPkceApiKeyResponse(GObject *source, GAsyncResult *
       gsize data_size;
       char* response_data = (char*)g_bytes_get_data(bytes, &data_size);
       std::string response_data_str(response_data, data_size);
-      JsonParser json_parser;
-      std::unique_ptr<JsonObject> json_obj = json_parser.parseJson(response_data_str);
-      JsonObject* status_json = JsonParser::findByPropertyName(json_obj.get(), "status");
-      JsonObject* api_key_json = JsonParser::findByPropertyName(json_obj.get(), "api_key");
+      
+      nlohmann::json apikey_response_json;
+      int status = -1;
+      std::string message = "";
+      bool pkce_failed = false;
 
-      if (status_json == NULL || status_json->integerValue ==-1 || api_key_json == NULL){
-        Utils::showError("Login failed! Did you enter security code?");
+      try {
+        apikey_response_json = nlohmann::json::parse(response_data_str);
+        if (!apikey_response_json.contains("api_key") || !apikey_response_json["api_key"].is_string()) {
+            pkce_failed = true;
+        }
+
+        if (apikey_response_json.contains("status") && apikey_response_json["status"].is_number_integer()) {
+          status = apikey_response_json["status"].get<int>();
+        } else {
+          pkce_failed = true;
+        }
+
+      } catch (const nlohmann::json::parse_error& e) {
+        pkce_failed = true;
+        std::cout << "MainWindow::handleRequestPkceApiKeyResponse: Json parse failed\n";
+      }
+
+      if (pkce_failed || status == -1){
+        if (apikey_response_json.contains("message") && apikey_response_json["message"].is_string()) {
+          Utils::showError(apikey_response_json["message"].get<std::string>());
+        }else {
+          Utils::showError("Login failed! Did you enter security code?");
+        }
         main_window->cancelLoginProcess();
         main_window->m_loginBtn.set_sensitive(true);
         return;
       }  
 
-      main_window->m_apiToken = api_key_json->stringValue;
+      main_window->m_apiToken = apikey_response_json["api_key"].get<std::string>();
       Utils::storeAccessToken(main_window->m_apiToken.c_str());
       main_window->m_config->setValue(ChecksumsApp::LOGGED_IN, "1");
       main_window->m_loginBtn.set_label("Logout");

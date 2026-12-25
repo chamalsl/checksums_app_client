@@ -57,6 +57,7 @@ parts:
       - libsoup-3.0-dev
       - libsecret-1-dev
       - libssl-dev
+      - nlohmann-json3-dev
     stage-packages:
       - libcurl4t64
       - libgtkmm-3.0-1t64

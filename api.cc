@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <map>
 #include <glibmm/markup.h>
+#include <nlohmann/json.hpp>
 
 std::pair<short, std::string> Api::sendContactUsMessage(std::string name, std::string email, std::string subject, std::string body)
 {
@@ -48,7 +49,7 @@ std::pair<short, std::string>  Api::findByChecksums(std::string sha256, std::str
     return Utils::requestURLWithPost(url, post_data, apiToken, headers);
 }
 
-std::string Api::getResultToDisplay(JsonObject *file_json, std::string local_file_sha256, std::string local_file_sha512,
+std::string Api::getResultToDisplay(nlohmann::json file_json, std::string local_file_sha256, std::string local_file_sha512,
                                     Result::RESULT_TYPE &result_type)
 {
   bool sha512_matched = false;
@@ -57,37 +58,64 @@ std::string Api::getResultToDisplay(JsonObject *file_json, std::string local_fil
   std::string invalid_response = "Invalid response from server received!";
 
   std::string result;
-  JsonObject* remote_sha256_json = JsonParser::findByPropertyName(file_json, "sha256sum");
-  JsonObject* remote_sha512_json = JsonParser::findByPropertyName(file_json, "sha512sum");
-  JsonObject* software_name_json = JsonParser::findByPropertyName(file_json, "software_name");
-  JsonObject* version_json = JsonParser::findByPropertyName(file_json, "version");
-  JsonObject* release_date_json = JsonParser::findByPropertyName(file_json, "release_date");
-  JsonObject* file_name_json = JsonParser::findByPropertyName(file_json, "file_name");
-  JsonObject* public_json = JsonParser::findByPropertyName(file_json, "public");
-  if (!remote_sha256_json || !remote_sha512_json || !public_json || !file_name_json){
+
+  bool validated = true;
+  if (!file_json.contains("file_name") || !file_json["file_name"].is_string()){
+    validated = false;
+  }
+  else if (!file_json.contains("sha256sum") || (!file_json["sha256sum"].is_null() && !file_json["sha256sum"].is_string())){
+    validated = false;
+  }
+  else if (!file_json.contains("sha512sum") || (!file_json["sha512sum"].is_null() && !file_json["sha512sum"].is_string())){
+    validated = false;
+  }
+  else if (!file_json.contains("public") || !file_json["public"].is_number_integer()){
+    validated = false;
+  }
+
+  if (validated == false){
     result_type = Result::RESULT_TYPE::WRONG;
     return invalid_response;
   }
 
-  if (public_json->integerValue == 1 && !software_name_json){
+  bool is_public = file_json["public"].get<int>() != 0;
+  
+  std::string software_name = "";
+  if (is_public && (!file_json.contains("software_name") || !file_json["software_name"].is_string()) ){
     result_type = Result::RESULT_TYPE::WRONG;
     return invalid_response;
   }
 
-  std::string remote_sha256sum = remote_sha256_json->stringValue;
-  std::string remote_sha512sum = remote_sha512_json->stringValue;
+  if (is_public && file_json.contains("software_name") && file_json["software_name"].is_string()) {
+    software_name = file_json["software_name"].get<std::string>();
+  }
+
+  std::string file_name = file_json["file_name"].get<std::string>();
+  std::string remote_sha256sum = file_json["sha256sum"].is_string()? file_json["sha256sum"].get<std::string>() : "";
+  std::string remote_sha512sum = file_json["sha512sum"].is_string()?file_json["sha512sum"].get<std::string>():"";
+
+  std::string version = "";
+  std::string release_date = "";
+
+  if (file_json.contains("version") && file_json["version"].is_string()){
+    version = file_json["version"].get<std::string>();
+  }
+
+  if (file_json.contains("release_date") && file_json["release_date"].is_string()){
+    release_date = file_json["release_date"].get<std::string>();
+  }
 
   if (remote_sha256sum.empty() && remote_sha512sum.empty()){
     result_type = Result::RESULT_TYPE::WRONG;
     return invalid_response;
   }
   
-  std::transform(remote_sha256sum.begin(), remote_sha256sum.end(), remote_sha256sum.begin(), static_cast<int(*)(int)>(std::tolower));
-  std::transform(remote_sha512sum.begin(), remote_sha512sum.end(), remote_sha512sum.begin(), static_cast<int(*)(int)>(std::tolower));
+  std::transform(remote_sha256sum.begin(), remote_sha256sum.end(), remote_sha256sum.begin(), [](unsigned char c) { return std::tolower(c); });
+  std::transform(remote_sha512sum.begin(), remote_sha512sum.end(), remote_sha512sum.begin(), [](unsigned char c) { return std::tolower(c); });
 
   result.append("File name: ");
-  result.append(Glib::Markup::escape_text(file_name_json->stringValue));
-  if (public_json->integerValue == 0) {
+  result.append(Glib::Markup::escape_text(file_name));
+  if (!is_public) {
     result.append("\n(Personal file)");
   }
   result.append("\n");
@@ -152,15 +180,15 @@ std::string Api::getResultToDisplay(JsonObject *file_json, std::string local_fil
     }
   }
   
-  if (public_json->integerValue == 1) {
+  if (is_public) {
     result.append("\n\nSoftware: ");
-    result.append(Glib::Markup::escape_text(software_name_json->stringValue));
+    result.append(Glib::Markup::escape_text(software_name));
     result.append("\nVersion: ");
-    if (version_json){
-      result.append(Glib::Markup::escape_text(version_json->stringValue));
+    if (!version.empty()){
+      result.append(Glib::Markup::escape_text(version));
     }     
     result.append("\nRelease date: ");
-    result.append(Utils::getDateWithMonthAsText(Glib::Markup::escape_text(release_date_json->stringValue)));
+    result.append(Utils::getDateWithMonthAsText(Glib::Markup::escape_text(release_date)));
   }
 
   std::string not_available_str;

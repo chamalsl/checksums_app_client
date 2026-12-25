@@ -7,7 +7,6 @@
 #include "pkce.h"
 #include "config.h"
 #include "task_status.h"
-#include "third_party/json_parser/json_parser.h"
 #include <gtkmm.h>
 #include <thread>
 #include <map>

@@ -24,8 +24,9 @@ Application to verify checksums of files.
 3. libcurl
 4. libsecret
 5. libsoup
+6. nlohmann-json3
 
-* Special thanks to maintainers of above projects
+**Special thanks to maintainers of above projects**
 
 ## Build
 
