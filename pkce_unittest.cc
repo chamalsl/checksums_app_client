@@ -9,7 +9,7 @@ TEST(PKCE, getCodeVerifier){
   int expected_len= 128;
   for (int i=0; i< 1; i++){
     std::string code_verifier = pkce.getCodeVerifier();
-    std::cout << code_verifier << "\n";
+    //std::cout << code_verifier << "\n";
     ASSERT_EQ(expected_len, code_verifier.length());
     ASSERT_EQ(std::string::npos, code_verifier.find('+'));
     ASSERT_EQ(std::string::npos, code_verifier.find('/'));

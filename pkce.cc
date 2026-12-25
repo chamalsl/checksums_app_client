@@ -1,6 +1,5 @@
 #include "pkce.h"
 #include "utils.h"
-#include "third_party/json_parser/json_parser.h"
 #include <vector>
 #include <stdexcept>
 #include <iostream>
@@ -51,7 +50,9 @@ std::string PKCE::getCodeVerifierSha256(std::string p_code_verifier)
     if (!sha_256_hash){
         throw std::runtime_error("Could not allocate memory for sha256 digest!");
     }
-    EVP_DigestFinal_ex(evp_ctx_256, sha_256_hash, NULL);
+    if (EVP_DigestFinal_ex(evp_ctx_256, sha_256_hash, NULL) != 1){
+        throw std::runtime_error("Could not create sha256 digest!");
+    }
     std::string local_sha256 = Utils::toHex(sha_256_hash, digest_size);
 
     OPENSSL_free(sha_256_hash);
